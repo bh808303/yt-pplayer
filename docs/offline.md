@@ -44,7 +44,7 @@ show them properly.
 
 ## File format
 
-Set `YT_PPLAYER_OFFLINE_FORMAT` to choose a format. Tracks you already have keep theirs.
+Set `offline_format` in the [settings](../README.md#settings) to choose a format. Tracks you already have keep theirs.
 
 | Value      | What you get                                                                 |
 |------------|------------------------------------------------------------------------------|

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -16,11 +15,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import yt_dlp
-from yt_dlp.cookies import _get_chromium_based_browser_settings, extract_cookies_from_browser
+from yt_dlp.cookies import extract_cookies_from_browser
 from yt_dlp.postprocessor.metadataparser import MetadataParserPP
 
-BROWSER = os.environ.get("YT_PPLAYER_BROWSER", "chromium")
-KEYRING = os.environ.get("YT_PPLAYER_KEYRING", "GNOMEKEYRING")
+from . import browser, config
+
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "yt-pplayer"
 
 # Segments skipped inside a track. Intro/outro are left out on purpose: in DJ mixes
@@ -33,17 +32,6 @@ GONE_TITLES = ("[Private video]", "[Deleted video]", "[Unavailable video]")
 # YouTube needs a JavaScript runtime to hand out streams, at least when logged in. yt-dlp only
 # looks for deno by itself, and its config files don't apply here; it uses what's installed.
 JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
-
-# Commands that open each yt-dlp browser name, tried in order (xdg-open as a last resort).
-BROWSER_COMMANDS = {
-    "brave": ["brave", "brave-browser"],
-    "chrome": ["google-chrome-stable", "google-chrome"],
-    "chromium": ["chromium"],
-    "edge": ["microsoft-edge-stable", "microsoft-edge"],
-    "firefox": ["firefox"],
-    "opera": ["opera"],
-    "vivaldi": ["vivaldi-stable", "vivaldi"],
-}
 
 
 class NotLoggedIn(Exception):
@@ -83,6 +71,7 @@ class Stream:
 class YouTube:
     def __init__(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        self.browser = config.get("browser") or browser.detect()
         self._cookies = None
         self._cookie_lock = threading.Lock()
         self._cache_lock = threading.Lock()
@@ -97,12 +86,20 @@ class YouTube:
         # (nothing is written to disk).
         with self._cookie_lock:
             if self._cookies is None:
-                self._cookies = extract_cookies_from_browser(BROWSER, None, keyring=KEYRING)
+                self._cookies = self._read_cookies()
             return self._cookies
+
+    def _read_cookies(self):
+        try:
+            return extract_cookies_from_browser(self.browser, None, keyring=config.get("keyring") or "GNOMEKEYRING")
+        except FileNotFoundError as e:
+            raise NotLoggedIn(str(e)) from e  # the browser was never used
 
     def reload_cookies(self) -> None:
         """Re-read the browser's cookies, e.g. after logging in again."""
-        fresh = extract_cookies_from_browser(BROWSER, None, keyring=KEYRING)
+        if not config.get("browser") and not browser.logged_in(self.browser):
+            self.browser = browser.detect()  # the user may have logged in in another one
+        fresh = self._read_cookies()
         with self._cookie_lock:
             if self._cookies is None:
                 self._cookies = fresh
@@ -115,15 +112,13 @@ class YouTube:
     def cookie_stamp(self) -> float:
         """Last change of the browser's cookie database (0 if unknown), to notice a login."""
         try:
-            root = Path(_get_chromium_based_browser_settings(BROWSER)["browser_dir"])
-        except Exception:
-            return 0.0  # not Chromium-based; logging in then needs a manual refresh
-        stamps = [p.stat().st_mtime for p in (*root.glob("*/Cookies"), *root.glob("*/Network/Cookies"))]
-        return max(stamps, default=0.0)
+            return browser.cookie_file(self.browser).stat().st_mtime
+        except (AttributeError, OSError):
+            return 0.0
 
     def open_login(self) -> None:
         """Open YouTube in the browser whose cookies we read, so the user can log in."""
-        cmd = next((c for c in BROWSER_COMMANDS.get(BROWSER, []) if shutil.which(c)), "xdg-open")
+        cmd = browser.command(self.browser) or "xdg-open"
         subprocess.Popen([cmd, "https://www.youtube.com/"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -150,7 +145,8 @@ class YouTube:
         return [Playlist(**p) for p in _read_json(CACHE_DIR / "playlists.json", [])]
 
     def fetch_playlists(self) -> list[Playlist]:
-        """Fetch the user's playlists; on an auth error, re-read the cookies and retry once."""
+        """Fetch the user's playlists. On an auth error, re-read the cookies and retry, also with
+        the other browsers that have a login (unless one is set): an old login may have expired."""
         url = "https://www.youtube.com/feed/playlists"
         try:
             info = self._ydl(flat=True).extract_info(url, download=False)
@@ -159,12 +155,7 @@ class YouTube:
                 raise
             # The browser may have refreshed its session since we read the cookies.
             self.reload_cookies()
-            try:
-                info = self._ydl(flat=True).extract_info(url, download=False)
-            except Exception as e:
-                if is_auth_error(e):
-                    raise NotLoggedIn(str(e)) from e
-                raise
+            info = self._retry_logins(url)
         result = []
         for e in info.get("entries") or []:
             url = e.get("url") or ""
@@ -172,6 +163,23 @@ class YouTube:
             result.append(Playlist(id=pid, title=e.get("title") or pid, url=url))
         _write_json(CACHE_DIR / "playlists.json", [asdict(p) for p in result])
         return result
+
+    def _retry_logins(self, url: str) -> dict:
+        first = self.browser
+        others = [] if config.get("browser") else [
+            b for b in config.BROWSERS if b != first and browser.logged_in(b)]
+        error: Exception | None = None
+        for self.browser in (first, *others):
+            try:
+                if self.browser != first:
+                    self.reload_cookies()
+                return self._ydl(flat=True).extract_info(url, download=False)
+            except Exception as e:
+                if not isinstance(e, NotLoggedIn) and not is_auth_error(e):
+                    raise
+                error = error or e
+        self.browser = first
+        raise NotLoggedIn(str(error)) from error
 
     def known_tracks(self, playlist: Playlist) -> list[Track] | None:
         """The cached track list, or None if there is none (or it can't be read)."""

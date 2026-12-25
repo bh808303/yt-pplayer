@@ -85,6 +85,8 @@ class MpvTest(unittest.IsolatedAsyncioTestCase):
 
 
 class FakeYouTube:
+    browser = "chrome"
+
     def __init__(self):
         self.urls, self.slow, self.forgotten = {}, {}, []
 
@@ -108,6 +110,8 @@ class FakeYouTube:
 
 class AppTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        app_module.SESSION_FILE.unlink(missing_ok=True)
+        app_module.SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
         self.yt = FakeYouTube()
         with mock.patch.object(app_module, "YouTube", lambda: self.yt):
             self.app = YtPPlayer()

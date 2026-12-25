@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import fcntl
-import os
+import importlib.metadata
 import random
+import shutil
 import signal
+import subprocess
 import sys
 import time
 
@@ -19,16 +22,20 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
+from . import config
 from .driver import HangupSafeDriver
 from .offline import RESERVE_BYTES, STATE_FILE, Offline, estimate, fmt_size
+from .mpris import Mpris, State
 from .player import Mpv
 from .theme import load_omarchy_theme, theme_stamp
-from .youtube import NotLoggedIn, Playlist, Track, YouTube
+from .youtube import NotLoggedIn, Playlist, Track, YouTube, _read_json, _write_json
+
+SESSION_FILE = STATE_FILE.with_name("session.json")  # where to continue at the next start
 
 
 def loudness_target() -> float | None:
-    """YT_PPLAYER_LOUDNESS: target in LUFS (default -14, like YouTube), or "off"."""
-    value = os.environ.get("YT_PPLAYER_LOUDNESS", "-14").strip().lower()
+    """The loudness setting: target in LUFS (default -14, like YouTube), or "off"."""
+    value = (config.get("loudness") or "-14").strip().lower()
     if value == "off":
         return None
     try:
@@ -139,6 +146,7 @@ class YtPPlayer(App):
         self.volume = 100.0
         self.muted = False
         self.loading = False
+        self.resume_at = 0.0                    # where to start the restored track
         self.stopped = False                    # playback gave up or mpv is gone: space retries
         self.errors_in_row = 0
         self.theme_stamp = 0.0
@@ -147,6 +155,14 @@ class YtPPlayer(App):
         self.cookie_stamp = 0.0
         self.offline: Offline | None = None     # started in on_mount
         self.offline_version = -1
+        self.saved_session: dict | None = None
+        self.mpris = Mpris(self.media_state, {
+            "play_pause": self.action_pause, "next": self.action_next, "previous": self.action_prev,
+            "quit": lambda: self.call_later(self.action_quit), "seek": self.action_seek,
+            "set_position": lambda s: self.mpv.command("seek", s, "absolute"),
+            "set_volume": lambda v: self.mpv.command("set_property", "volume", v),
+            "set_shuffle": lambda on: on != self.shuffle and self.action_shuffle(),
+        })
         self.tracks_note = ""                   # e.g. "refreshing…", in the tracks border
 
     def compose(self) -> ComposeResult:
@@ -161,13 +177,16 @@ class YtPPlayer(App):
         yield Footer()
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
-        # Used when the Omarchy theme can't be read (or YT_PPLAYER_THEME picks a built-in one).
+        # Used when the Omarchy theme can't be read (or the theme setting picks a built-in one).
         return {"pp-muted": "#555555"}
 
     def sync_theme(self) -> None:
         """Follow the active Omarchy theme, including live `omarchy theme set` switches."""
-        if os.environ.get("YT_PPLAYER_THEME"):
-            self.theme = os.environ["YT_PPLAYER_THEME"]
+        if chosen := config.get("theme"):
+            if chosen in self.available_themes:
+                self.theme = chosen
+            else:
+                self.notify(f"There is no theme “{chosen}”", severity="warning", markup=False)
             return
         stamp = theme_stamp()
         if stamp == self.theme_stamp:
@@ -188,7 +207,7 @@ class YtPPlayer(App):
         for sig in (signal.SIGHUP, signal.SIGTERM):
             loop.add_signal_handler(sig, lambda: asyncio.create_task(self.action_quit()))
         self.sync_theme()
-        if not os.environ.get("YT_PPLAYER_THEME"):
+        if not config.get("theme"):
             self.set_interval(2, self.sync_theme)
         self.query_one("#playlists", OptionList).border_title = "Playlists"
         table = self.query_one("#tracks", DataTable)
@@ -199,13 +218,77 @@ class YtPPlayer(App):
             self.notify(f"Could not start mpv: {e}", severity="error", timeout=30, markup=False)
         self.set_playlists(self.yt.cached_playlists())
         self.query_one("#playlists").focus()
+        await self.restore_session()
+        try:
+            await asyncio.wait_for(self.mpris.start(), 5)
+        except Exception:
+            pass  # no session bus, e.g. over SSH: no media keys then
         self.refresh_playlists()
+        self.set_interval(15, self.save_session)
         self.set_interval(2, self.watch_login)
         self.set_interval(1, self.update_offline)
 
     async def start_mpv(self) -> None:
         await self.mpv.start()
         await self.mpv.set_loudness(self.loudness if self.normalize else None)
+
+    # -- continuing where you stopped ------------------------------------
+
+    def save_session(self) -> None:
+        session = {"volume": self.volume, "shuffle": self.shuffle, "normalize": self.normalize}
+        if self.current is not None and self.queue_playlist:
+            session |= {"playlist": self.queue_playlist.id, "track": self.queue[self.current].id,
+                        "position": self.time_pos or self.resume_at}
+        elif self.saved_session:  # nothing played this time: keep the place
+            session = self.saved_session | session
+        if session != self.saved_session:
+            try:
+                _write_json(SESSION_FILE, session)
+            except OSError:
+                return  # disk full; not worth bothering the user
+            self.saved_session = session
+
+    async def restore_session(self) -> None:
+        """Bring back the volume and such, and show the last track, ready to continue with space."""
+        saved = _read_json(SESSION_FILE, None)
+        if not isinstance(saved, dict):
+            return
+        self.saved_session = saved
+        self.shuffle = bool(saved.get("shuffle"))
+        if self.loudness is not None and saved.get("normalize") is False:
+            self.normalize = False
+            await self.mpv.set_loudness(None)
+        if isinstance(volume := saved.get("volume"), (int, float)):
+            self.volume = volume
+            await self.mpv.command("set_property", "volume", volume)
+        index = next((i for i, p in enumerate(self.playlists) if p.id == saved.get("playlist")), None)
+        if index is None:
+            return
+        playlist = self.playlists[index]
+        self.query_one("#playlists", OptionList).highlighted = index
+        tracks = self.playable(self.yt.cached_tracks(playlist))
+        current = next((i for i, t in enumerate(tracks) if t.id == saved.get("track")), None)
+        if current is not None:
+            self.queue, self.queue_playlist, self.current = tracks, playlist, current
+            self.build_order(current)
+            self.pick_random_next()
+            position, duration = saved.get("position"), tracks[current].duration
+            if isinstance(position, (int, float)) and 0 < position < (duration or position + 11) - 10:
+                self.time_pos = self.resume_at = position
+            self.stopped = True  # space starts it
+        self.open_playlist(playlist, follow=True)
+        self.update_now_playing()
+
+    # -- media keys ------------------------------------------------------
+
+    def media_state(self) -> State:
+        state = State(volume=self.volume, shuffle=self.shuffle)
+        if self.current is not None:
+            track = self.queue[self.current]
+            state.status = "Paused" if self.paused or self.stopped else "Playing"
+            state.track_id, state.title, state.artist = track.id, track.title, track.channel
+            state.duration, state.position = self.duration or track.duration, self.time_pos or 0
+        return state
 
     # -- loading ---------------------------------------------------------
 
@@ -238,7 +321,7 @@ class YtPPlayer(App):
             self.set_playlists(await asyncio.to_thread(self.yt.fetch_playlists))
         except NotLoggedIn:
             if not self.logged_out:
-                self.notify("Not logged in to YouTube. Press l to log in in the browser; "
+                self.notify(f"Not logged in to YouTube in {self.yt.browser.capitalize()}. Press l to log in; "
                             "yt-pplayer picks the login up by itself.", severity="warning", timeout=20)
             self.set_logged_out(True)
         except Exception as e:
@@ -280,10 +363,10 @@ class YtPPlayer(App):
         self.open_playlist(playlist)
 
     @work(exclusive=True, group="tracks")
-    async def open_playlist(self, playlist: Playlist, focus: bool = True) -> None:
+    async def open_playlist(self, playlist: Playlist, focus: bool = True, follow: bool = False) -> None:
         self.shown = playlist
         cached = self.yt.cached_tracks(playlist)
-        self.show_tracks(self.playable(cached))
+        self.show_tracks(self.playable(cached), follow)
         if focus:
             self.query_one("#tracks").focus()
         self.tracks_note = "refreshing…"
@@ -305,11 +388,11 @@ class YtPPlayer(App):
         """Without tracks that are gone from YouTube, unless there's a downloaded copy."""
         return [t for t in tracks if t.available or (self.offline and self.offline.local(t.id))]
 
-    def show_tracks(self, tracks: list[Track]) -> None:
+    def show_tracks(self, tracks: list[Track], follow: bool = False) -> None:
         self.tracks = tracks
         self.query_one("#tracks", DataTable).border_title = Text(
             self.shown.title if self.shown else "Tracks")  # Text: a str is parsed as [markup]
-        self.fill_table()
+        self.fill_table(follow)
 
     def fill_table(self, follow: bool = False) -> None:
         """Redraw the track table; with follow, move the cursor to the playing track."""
@@ -410,6 +493,7 @@ class YtPPlayer(App):
         if record and self.current is not None:
             self.history.append(self.current)
         self.current = index
+        self.resume_at = 0.0
         self.pos = self.order.index(index)
         self.pick_random_next()
         self.load_current()
@@ -423,6 +507,7 @@ class YtPPlayer(App):
         self.mpv.entry = None  # from here on, events are about a previous track
         self.segments = []
         self.time_pos = self.duration = None
+        start = self.resume_at
         self.update_now_playing()
         self.fill_table(follow=True)
         self.yt.cancel_queued(keep=track.id)
@@ -444,8 +529,9 @@ class YtPPlayer(App):
                 await self.mpv.command("set_property", "volume", volume)
                 await self.mpv.command("set_property", "mute", muted)
             self.segments = segments
-            if not await self.mpv.play(url, headers, f"{track.title} — {track.channel}"):
+            if not await self.mpv.play(url, headers, f"{track.title} — {track.channel}", start):
                 raise RuntimeError("mpv did not respond")
+            self.resume_at = 0.0
         except Exception as e:
             # yt-dlp messages look like "ERROR: [youtube] <id>: Video unavailable".
             self.playback_failed(str(e).rsplit(": ", 1)[-1])
@@ -522,7 +608,7 @@ class YtPPlayer(App):
     async def action_normalize(self) -> None:
         self.normalize = not self.normalize
         if self.loudness is None:
-            self.loudness = -14.0  # turned on although YT_PPLAYER_LOUDNESS=off
+            self.loudness = -14.0  # turned on although loudness = "off"
         await self.mpv.set_loudness(self.loudness if self.normalize else None)
         self.notify(f"Volume normalization on ({self.loudness:g} LUFS)" if self.normalize
                     else "Volume normalization off", timeout=3)
@@ -554,7 +640,9 @@ class YtPPlayer(App):
             self.open_playlist(self.shown, focus=False)
 
     async def action_quit(self) -> None:
+        self.save_session()
         self.workers.cancel_group(self, "play")
+        await self.mpris.stop()
         await self.mpv.stop()
         if self.offline:
             await asyncio.to_thread(self.offline.shutdown)  # aborts and removes a partial download
@@ -617,7 +705,7 @@ class YtPPlayer(App):
         if free - need < RESERVE_BYTES:
             return summary, (f"Not enough space: needs {summary}, {fmt_size(free)} free "
                              f"(keeps {fmt_size(RESERVE_BYTES)} spare). Free up space or set "
-                             "YT_PPLAYER_OFFLINE_DIR.")
+                             "another offline_dir in the settings.")
         return f"{summary} — {fmt_size(free)} free", ""
 
     def action_offline(self) -> None:
@@ -680,6 +768,10 @@ class YtPPlayer(App):
         if event == "property-change":
             name, value = msg.get("name"), msg.get("data")
             if name == "time-pos":
+                if self.mpv.entry is None:
+                    return  # about the previous track, or nothing is loaded after a restart
+                if value is not None and self.time_pos is not None and not -.5 < value - self.time_pos < 3:
+                    self.mpris.seeked(value)
                 self.time_pos = value
                 self.skip_segments()
             elif name == "duration":
@@ -726,8 +818,9 @@ class YtPPlayer(App):
                 break
 
     def update_now_playing(self) -> None:
+        self.mpris.update()
         text = Text()
-        if self.current is None and self.logged_out:
+        if self.logged_out and (self.current is None or self.stopped):
             text.append("Not logged in to YouTube — press l to log in in the browser", style="bold")
         elif self.current is None:
             text.append("Nothing playing — pick a playlist, then a track (or press r)", style="dim")
@@ -773,8 +866,33 @@ def single_instance(wait: float = 5):
             time.sleep(0.1)
 
 
+def fail(message: str) -> None:
+    """Stop with a message; also as a notification, as our window closes right away when started
+    from a shortcut."""
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "yt-pplayer", message], stderr=subprocess.DEVNULL, check=False)
+    sys.exit(f"yt-pplayer: {message}")
+
+
+def version() -> str:
+    try:
+        return importlib.metadata.version("yt-pplayer")
+    except importlib.metadata.PackageNotFoundError:
+        return "(not installed)"
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="yt-pplayer", description="Play your YouTube playlists in the terminal, without ads.",
+        epilog=f"Settings: {config.CONFIG_FILE}\nHelp:     https://github.com/bh808303/yt-pplayer",
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=f"yt-pplayer {version()}")
+    parser.parse_args()
+    try:
+        config.load()
+    except config.ConfigError as e:
+        fail(str(e))
     lock = single_instance()
     if lock is None:
-        sys.exit("yt-pplayer is already running.")
+        fail("yt-pplayer is already running.")
     YtPPlayer().run()

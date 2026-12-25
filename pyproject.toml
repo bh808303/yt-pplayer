@@ -5,7 +5,7 @@ description = "YouTube Playlist Player for the terminal"
 requires-python = ">=3.11"
 license = "MIT"
 # yt-dlp is provided by pacman; see setup.sh
-dependencies = ["yt-dlp", "secretstorage", "textual"]
+dependencies = ["yt-dlp", "secretstorage", "jeepney", "textual"]
 
 [project.scripts]
 yt-pplayer = "yt_pplayer.app:main"

@@ -6,10 +6,9 @@ pkgdesc="YouTube Playlist Player for the terminal: your playlists, ad-free, via 
 arch=('any')
 url="https://github.com/bh808303/yt-pplayer"
 license=('MIT')
-depends=('python' 'python-rich' 'python-textual' 'python-secretstorage' 'yt-dlp' 'mpv' 'ffmpeg')
+depends=('python' 'python-rich' 'python-textual' 'python-secretstorage' 'python-jeepney' 'yt-dlp' 'mpv' 'ffmpeg')
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
-optdepends=('mpv-mpris: media keys and desktop media widgets'
-            'jq: for yt-pplayer-toggle (show/hide on Hyprland / Omarchy)')
+optdepends=('jq: for yt-pplayer-toggle (show/hide on Hyprland / Omarchy)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('ca6c42ffe330e4e9ad225618dd3dfa3640d07cb3a6a0739d94d8127f369ceae5')
 

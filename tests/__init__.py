@@ -7,9 +7,10 @@ import tempfile
 _home = tempfile.TemporaryDirectory(prefix="yt-pplayer-test-")
 os.environ.update(
     HOME=_home.name, XDG_STATE_HOME=_home.name + "/state", XDG_CACHE_HOME=_home.name + "/cache",
+    XDG_CONFIG_HOME=_home.name + "/config", DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent",
     MPV_HOME=_home.name + "/mpv", YT_PPLAYER_OFFLINE_DIR=_home.name + "/offline", YT_PPLAYER_THEME="nord",
 )
-for var in ("YT_PPLAYER_OFFLINE_FORMAT", "YT_PPLAYER_LOUDNESS"):
+for var in ("YT_PPLAYER_OFFLINE_FORMAT", "YT_PPLAYER_LOUDNESS", "YT_PPLAYER_BROWSER", "YT_PPLAYER_KEYRING"):
     os.environ.pop(var, None)
 os.makedirs(os.environ["MPV_HOME"])
 with open(os.environ["MPV_HOME"] + "/mpv.conf", "w") as f:

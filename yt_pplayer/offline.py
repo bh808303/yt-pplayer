@@ -29,13 +29,14 @@ from typing import Callable
 
 from yt_dlp.utils import DownloadCancelled
 
+from . import config
+from .config import FORMATS
 from .youtube import Playlist, Track, YouTube, sponsorblock
 
 STATE_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "yt-pplayer/offline.json"
 
 INDEX = ".yt-pplayer.json"
 PARTIAL = ".yt-pplayer.partial"  # names the download in progress in a folder, see _in_progress
-FORMATS = ("original", "m4a", "webm", "mp3")
 BYTES_PER_SECOND = 20_000        # ~1.2 MB/min: a little above YouTube's usual audio bitrates
 MP3_BYTES_PER_SECOND = 24_000    # 192 kbps
 UNKNOWN_TRACK_BYTES = 100_000_000
@@ -70,13 +71,13 @@ def music_dir() -> Path:
 
 
 def offline_dir() -> Path:
-    custom = os.environ.get("YT_PPLAYER_OFFLINE_DIR")
+    custom = config.get("offline_dir")
     return Path(custom).expanduser() if custom else music_dir() / "yt-pplayer"
 
 
 def offline_format() -> str:
-    """YT_PPLAYER_OFFLINE_FORMAT: original (default), m4a, webm or mp3."""
-    fmt = os.environ.get("YT_PPLAYER_OFFLINE_FORMAT", "original").strip().lower()
+    """The offline_format setting: original (default), m4a, webm or mp3."""
+    fmt = (config.get("offline_format") or "original").strip().lower()
     return fmt if fmt in FORMATS else "original"
 
 

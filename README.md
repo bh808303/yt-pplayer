@@ -8,6 +8,8 @@
 - **Just the music.** No ads, and [SponsorBlock](https://sponsor.ajay.app) skips the parts that aren't music.
 - **Works offline.** Press `o` to keep a playlist on disk and in sync.
 - **Even volume.** Loud and quiet tracks play at the same level.
+- **Picks up where you stopped.** Press `space` to continue your last track.
+- **Media keys work,** and so do the media controls on your desktop.
 - **At home on [Omarchy](https://omarchy.org).** One key shows or hides it, and it follows your theme.
 
 ## Install
@@ -26,11 +28,9 @@ git clone https://github.com/bh808303/yt-pplayer
 cd yt-pplayer/aur && makepkg -si
 ```
 
-For media keys, also install `mpv-mpris`.
-
 ## First start
 
-1. Log in to YouTube in Chromium. Using another browser? [Set it first](#settings).
+1. Log in to YouTube in your browser.
 2. Run `yt-pplayer`.
 3. Pick a playlist, then a track, with the arrow keys and `enter`.
 
@@ -43,7 +43,7 @@ notices the new login by itself; with Firefox, press `ctrl+r` afterwards.
 |---------------|------------------------------------------|
 | `enter`       | Open a playlist or play a track          |
 | `tab`         | Switch between playlists and tracks      |
-| `space`       | Play or pause                            |
+| `space`       | Play or pause; continue after a restart  |
 | `n` / `b`     | Next / previous track                    |
 | `←` / `→`     | Back / forward 10 seconds                |
 | `,` / `.`     | Back / forward 1 minute                  |
@@ -94,23 +94,23 @@ Press `o` again to stop, and choose whether to keep the files.
 
 ## Settings
 
-Settings are environment variables:
+You don't need any to start. To change something, create `~/.config/yt-pplayer/config.toml`
+with only the lines you want, then restart the player:
 
-| Variable                    | Default              | What it sets |
-|-----------------------------|----------------------|--------------|
-| `YT_PPLAYER_BROWSER`        | `chromium`           | Browser with your YouTube login: `chromium`, `chrome`, `brave`, `edge`, `firefox`, `opera` or `vivaldi` |
-| `YT_PPLAYER_KEYRING`        | `GNOMEKEYRING`       | Keyring that protects the browser's cookies |
-| `YT_PPLAYER_LOUDNESS`       | `-14`                | Volume level in LUFS, or `off` to start without even volume |
-| `YT_PPLAYER_THEME`          | your Omarchy theme   | A built-in [Textual](https://textual.textualize.io) theme, such as `nord` |
-| `YT_PPLAYER_OFFLINE_DIR`    | `~/Music/yt-pplayer` | Folder for offline playlists |
-| `YT_PPLAYER_OFFLINE_FORMAT` | `original`           | Format of new downloads: `original`, `m4a`, `webm` or `mp3` ([which one?](docs/offline.md#file-format)) |
-
-On Omarchy, put them in a file such as `~/.config/uwsm/env.d/20-yt-pplayer`, then log out
-and back in:
-
-```sh
-export YT_PPLAYER_BROWSER=chrome
+```toml
+browser = "chrome"          # chromium, chrome, brave, edge, firefox, opera or vivaldi
+loudness = -14              # volume level in LUFS, or "off" to start without even volume
+theme = "nord"              # a built-in Textual theme, instead of your Omarchy theme
+offline_dir = "~/Music/yt"  # folder for offline playlists
+offline_format = "mp3"      # original, m4a, webm or mp3, for new downloads
+keyring = "GNOMEKEYRING"    # keyring that protects the browser's cookies
 ```
+
+Without `browser`, yt-pplayer uses the first browser with a working YouTube login. More about
+the [offline formats](docs/offline.md#file-format).
+
+Each setting can also be an environment variable, such as `YT_PPLAYER_BROWSER=chrome`. That
+goes before the file.
 
 ## Something not working?
 

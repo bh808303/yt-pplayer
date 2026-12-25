@@ -47,7 +47,8 @@ class Mpv:
             "mpv", "--idle=yes", "--no-video", "--no-terminal", "--force-window=no",
             "--ytdl=no", "--cache=yes", "--demuxer-max-bytes=64MiB",
             # The user's mpv.conf applies too; these would stop tracks from advancing.
-            "--keep-open=no", "--loop-file=no", "--loop-playlist=no", "--resume-playback=no",
+            # Its scripts don't: mpv-mpris would show up as a second player next to ours.
+            "--load-scripts=no", "--keep-open=no", "--loop-file=no", "--loop-playlist=no", "--resume-playback=no",
             f"--input-ipc-server={self._sock}",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL, preexec_fn=_die_with_parent,
@@ -112,15 +113,16 @@ class Mpv:
         """Send a command and return its result (None if it failed)."""
         return (await self._request(*args)).get("data")
 
-    async def play(self, url: str, headers: dict[str, str], title: str) -> bool:
-        """Start playing url; False if mpv didn't take it. Whether it can really be played
+    async def play(self, url: str, headers: dict[str, str], title: str, start: float = 0) -> bool:
+        """Start playing url, from start seconds; False if mpv didn't take it. Whether it can really be played
         shows later, from the file-loaded or end-file event."""
-        # Shown by MPRIS (media keys, bar widget) instead of the raw stream URL.
+        # Shown in the desktop's volume mixer instead of the raw stream URL.
         await self.command("set_property", "force-media-title", title)
         if ua := headers.get("User-Agent"):
             await self.command("set_property", "user-agent", ua)
         extra = [f"{k}: {v}" for k, v in headers.items() if k != "User-Agent"]
         await self.command("set_property", "http-header-fields", extra)
+        await self.command("set_property", "start", str(start) if start else "none")
         reply = await self._request("loadfile", url, "replace")
         await self.command("set_property", "pause", False)
         return reply.get("error") == "success"
