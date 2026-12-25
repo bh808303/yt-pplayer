@@ -1,157 +1,74 @@
-# yt-pplayer — YouTube Playlist Player
+# yt-pplayer
 
-![yt-pplayer on Omarchy: opening the player with a shortcut, picking a track, then hiding and showing it while the music keeps playing](docs/demo.gif)
+**Play your own YouTube playlists in the terminal, without ads.**
 
-*One shortcut opens the player; pressing it again hides it while the music keeps
-playing. The demo was recorded with Super+M; the setup below uses Super+Y, because
-Omarchy uses Super+M to minimize windows. ([Full-quality video](docs/demo.mp4))*
+![Opening the player with a shortcut, picking a track, then hiding and showing it while the music keeps playing](docs/demo.gif)
 
-Terminal audio player for your YouTube playlists. Uses your browser's YouTube login
-(Chromium by default; cookies decrypted via the GNOME keyring), yt-dlp to list
-playlists and resolve audio streams, and a headless mpv for playback — so no YouTube
-ads. Non-music segments are skipped via SponsorBlock. With the optional `mpv-mpris`
-package, media keys work too.
+<sub>[Watch in full quality](docs/demo.mp4)</sub>
+
+- **Your playlists, ready to go.** It uses the YouTube login from your browser.
+- **Just the music.** No ads, and [SponsorBlock](https://sponsor.ajay.app) skips the parts that aren't music.
+- **Works offline.** Press `o` to keep a playlist on disk and in sync.
+- **Even volume.** Loud and quiet tracks play at the same level.
+- **At home on [Omarchy](https://omarchy.org).** One key shows or hides it, and it follows your theme.
 
 ## Install
 
-On Arch / Omarchy, download the package from the
-[latest release](https://github.com/bh808303/yt-pplayer/releases/latest) and install
-it with `sudo pacman -U <file>`, or build it from the PKGBUILD in this repo (it's not
-in the AUR yet):
+yt-pplayer is made for Arch Linux and Omarchy. Download the package from the
+[latest release](https://github.com/bh808303/yt-pplayer/releases/latest) and install it:
 
-    git clone https://github.com/bh808303/yt-pplayer
-    cd yt-pplayer/aur && makepkg -si
+```sh
+sudo pacman -U yt-pplayer-*.pkg.tar.zst
+```
 
-### If it quits with `No module named 'yt_dlp'`
+Or build it yourself:
 
-This happens in 0.1.4 and older with Omarchy's own `yt-dlp` package, a single-file
-program that Python can't import by default. Newer versions find it by themselves. If you
-can't update, point Python at it:
+```sh
+git clone https://github.com/bh808303/yt-pplayer
+cd yt-pplayer/aur && makepkg -si
+```
 
-    mkdir -p "$(/usr/bin/python3 -m site --user-site)"
-    echo /usr/bin/yt-dlp > "$(/usr/bin/python3 -m site --user-site)/yt-dlp-zipapp.pth"
+For media keys, also install `mpv-mpris`.
 
-### If tracks don't play when you're logged in
+## First start
 
-YouTube then needs a JavaScript runtime to hand out streams. Omarchy's `yt-dlp` pulls in
-`nodejs`; Arch's `yt-dlp` from the `extra` repo doesn't, so install `nodejs` or `deno` if
-you have neither.
+1. Log in to YouTube in Chromium. Using another browser? [Set it first](#settings).
+2. Run `yt-pplayer`.
+3. Pick a playlist, then a track, with the arrow keys and `enter`.
 
-### YouTube login
-
-yt-pplayer reuses the YouTube login from your browser: Chromium, unless you set
-`YT_PPLAYER_BROWSER` (see [Config](#config-env-vars)). If it finds you logged out (or
-the session went stale), press `l` to open YouTube in that browser. Once you're logged
-in, yt-pplayer picks up the new login by itself; with Firefox, press `ctrl+r`.
-
-### From source
-
-For development:
-
-    ./setup.sh                          # venv on top of the system yt-dlp
-    .venv/bin/yt-pplayer
-
-Rerun `./setup.sh` after a Python upgrade breaks the venv.
+If the player says you're logged out, press `l` to open YouTube in your browser. It
+notices the new login by itself; with Firefox, press `ctrl+r` afterwards.
 
 ## Keys
 
-| Key            | Action                              |
-|----------------|-------------------------------------|
-| enter          | open playlist / play track          |
-| space          | play/pause                          |
-| n / b          | next / previous                     |
-| r              | jump to a random track              |
-| s              | toggle shuffle                      |
-| v              | toggle volume normalization         |
-| ← / →          | seek ±10s  (`,` / `.` = ±1 min)     |
-| + / -          | volume                              |
-| m              | mute / unmute                       |
-| o              | keep the playlist offline           |
-| /              | filter tracks (esc to close)        |
-| tab            | switch pane                         |
-| ctrl+r         | refresh playlists (re-reads cookies)|
-| l              | log in to YouTube (when logged out) |
-| q              | quit                                |
+| Key           | What it does                             |
+|---------------|------------------------------------------|
+| `enter`       | Open a playlist or play a track          |
+| `tab`         | Switch between playlists and tracks      |
+| `space`       | Play or pause                            |
+| `n` / `b`     | Next / previous track                    |
+| `←` / `→`     | Back / forward 10 seconds                |
+| `,` / `.`     | Back / forward 1 minute                  |
+| `r`           | Jump to a random track                   |
+| `s`           | Shuffle on or off                        |
+| `+` / `-`     | Volume up / down                         |
+| `m`           | Mute or unmute                           |
+| `v`           | Even volume on or off                    |
+| `/`           | Search in the tracks (`esc` closes it)   |
+| `o`           | Keep the playlist offline, or stop       |
+| `ctrl+r`      | Refresh the playlists and login          |
+| `l`           | Log in to YouTube, when logged out       |
+| `q`           | Quit                                     |
 
-## Config (env vars)
+## Show and hide it on Omarchy
 
-- `YT_PPLAYER_BROWSER` — browser to read the YouTube login from, default `chromium`;
-  also `chrome`, `brave`, `edge`, `firefox`, `opera` or `vivaldi`
-- `YT_PPLAYER_KEYRING` — default `GNOMEKEYRING`
-- `YT_PPLAYER_LOUDNESS` — volume normalization target in LUFS, default `-14`
-  (YouTube's own level); `off` starts with normalization off
-- `YT_PPLAYER_OFFLINE_DIR` — where offline playlists go, default
-  `~/Music/yt-pplayer` (your XDG music folder)
-- `YT_PPLAYER_OFFLINE_FORMAT` — format of offline tracks: `original` (default; as
-  YouTube serves it, mostly webm/Opus), `m4a`, `webm`, or `mp3` (converted at
-  192 kbps: plays everywhere, but slightly lower quality and ~20% larger).
-  Tracks already downloaded keep their format
-- `YT_PPLAYER_THEME` — a built-in Textual theme (e.g. `nord`) instead of following
-  the Omarchy theme
-
-To make a setting apply to the Omarchy shortcut too, put it in a file such as
-`~/.config/uwsm/env.d/20-yt-pplayer`, then log out and back in:
-
-```sh
-export YT_PPLAYER_BROWSER=chrome
-```
-
-By default the colors come from the active Omarchy theme
-(`~/.local/state/omarchy/current/theme/colors.toml`) and follow
-`omarchy theme set` live.
-
-Playlist data is cached in `~/.cache/yt-pplayer/`. yt-dlp comes from pacman,
-so if playback breaks after a YouTube change, run `omarchy update` (or
-`sudo pacman -Syu yt-dlp`).
-
-## Offline favourites
-
-Press `o` to keep a playlist offline: the highlighted one in the playlist pane,
-or the open one in the track list. yt-pplayer asks first, showing the estimated
-size and the free space; it won't start if that would leave less than 1 GB free.
-Tracks then download in the background, one at a time, while yt-pplayer runs:
-`↓` marks what's still to come, `●` what's on disk, `✗` a track that failed
-(`ctrl+r` retries). Downloads pause when the disk is full or disconnected, or when
-YouTube objects, and resume by themselves. Downloaded tracks play from disk, so
-they start instantly and work without internet. An offline playlist stays in
-sync: tracks you add on YouTube are downloaded, tracks you remove are deleted.
-A track is only deleted if YouTube confirms the video still exists: if it was taken
-down or made private, your copy stays, and stays playable.
-
-Press `o` again to stop keeping it offline; yt-pplayer asks whether to delete
-the downloaded tracks or keep them (kept tracks are no longer synced; press `o`
-on the playlist again to resume, then again to delete).
-
-Each offline playlist gets its own folder named after it, e.g.
-`~/Music/yt-pplayer/Oldschool Elektro/`, renamed along when you rename the
-playlist on YouTube. Tracks are named `Artist - Title [video id].webm` (or
-`.m4a`/`.mp3`, see `YT_PPLAYER_OFFLINE_FORMAT`) and tagged with title and
-artist, so other players show them properly. A hidden `.yt-pplayer.json` in each
-folder lists the finished tracks and their SponsorBlock skips. A track that's in
-two offline playlists is hard-linked, so it takes disk space only once (on FAT and
-exFAT disks it's copied). yt-pplayer only deletes files it downloaded itself, so other
-files in those folders are safe. Only one yt-pplayer can run at a time.
-
-Which playlists are kept offline is stored in
-`~/.local/state/yt-pplayer/offline.json`; if that file is lost, the
-downloaded tracks stay, and pressing `o` on the playlist picks them up again.
-
-## Omarchy: Super+Y to show/hide
-
-`yt-pplayer-toggle` (installed by the package, or `omarchy/yt-pplayer-toggle` in this
-repo) starts the player as a floating window, and on later presses hides it or shows it
-on the workspace you're on (this needs `jq`). The music keeps playing while it's hidden.
-Omarchy's own Super+M (minimize) works too, and Super+Y brings the player back from the
-dock. Closing the window (Super+W) or pressing `q` stops it.
-The package also adds the player to the app launcher, with its own icon in the dock.
-
-`~/.config/hypr/bindings.lua`:
+Add a shortcut to `~/.config/hypr/bindings.lua`:
 
 ```lua
 o.bind("SUPER + Y", "YouTube Playlist Player", "yt-pplayer-toggle")
 ```
 
-`~/.config/hypr/hyprland.lua`:
+And make it a floating window in `~/.config/hypr/hyprland.lua`:
 
 ```lua
 o.window("org.omarchy.yt-pplayer", { float = true })
@@ -159,19 +76,64 @@ o.window("org.omarchy.yt-pplayer", { center = true })
 o.window("org.omarchy.yt-pplayer", { size = { 1100, 700 } })
 ```
 
-Coming from 0.1.5 or older? Remove the `workspace = "special:music"` window rule, and the
-Super+M binding if you added it: both are no longer needed.
+**Super+Y** now opens the player, hides it, and brings it back on the workspace you're on.
+The music keeps playing while it's hidden. To stop it, press `q` or close the window with
+Super+W. This needs `jq`.
 
-## Tests
+The player is in the app launcher too. To keep its icon in the dock, run
+`omarchy dock pin org.omarchy.yt-pplayer`.
 
-    python3 -m unittest            # needs mpv, jq and flock; no network, no sound
+## Offline playlists
 
-## Releasing
+Press `o` on a playlist to download it to `~/Music/yt-pplayer`. You first see how much
+space it needs. While yt-pplayer runs, it keeps the playlist in sync: tracks you add on
+YouTube are downloaded, and tracks you remove are deleted. If a video is taken down or made
+private, you keep your copy.
 
-    ./release.sh 0.2.0 --dry-run   # rehearse: builds everything, publishes nothing
-    ./release.sh 0.2.0             # bump, tag, pin PKGBUILD checksum, GitHub release
-    ./release.sh 0.2.0 --aur       # ...and update the AUR package
+Press `o` again to stop, and choose whether to keep the files.
+
+[More about offline playlists](docs/offline.md)
+
+## Settings
+
+Settings are environment variables:
+
+| Variable                    | Default              | What it sets |
+|-----------------------------|----------------------|--------------|
+| `YT_PPLAYER_BROWSER`        | `chromium`           | Browser with your YouTube login: `chromium`, `chrome`, `brave`, `edge`, `firefox`, `opera` or `vivaldi` |
+| `YT_PPLAYER_KEYRING`        | `GNOMEKEYRING`       | Keyring that protects the browser's cookies |
+| `YT_PPLAYER_LOUDNESS`       | `-14`                | Volume level in LUFS, or `off` to start without even volume |
+| `YT_PPLAYER_THEME`          | your Omarchy theme   | A built-in [Textual](https://textual.textualize.io) theme, such as `nord` |
+| `YT_PPLAYER_OFFLINE_DIR`    | `~/Music/yt-pplayer` | Folder for offline playlists |
+| `YT_PPLAYER_OFFLINE_FORMAT` | `original`           | Format of new downloads: `original`, `m4a`, `webm` or `mp3` ([which one?](docs/offline.md#file-format)) |
+
+On Omarchy, put them in a file such as `~/.config/uwsm/env.d/20-yt-pplayer`, then log out
+and back in:
+
+```sh
+export YT_PPLAYER_BROWSER=chrome
+```
+
+## Something not working?
+
+- **Tracks stopped playing.** YouTube changes often, and yt-dlp keeps up with it. Update
+  with `omarchy update`, or `sudo pacman -Syu`.
+- **Tracks don't play while you're logged in.** YouTube then needs a JavaScript runtime.
+  Install `nodejs` or `deno` if you have neither.
+- **It quits with `No module named 'yt_dlp'`.** Update yt-pplayer to 0.1.5 or newer.
+- **You can't click other windows while it's open.** Update to 0.1.6 or newer, and remove
+  the `workspace = "special:music"` rule from `hyprland.lua` if you have it.
+
+Still stuck? [Open an issue](https://github.com/bh808303/yt-pplayer/issues).
+
+## How it works
+
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) finds your playlists and their audio, and
+[mpv](https://mpv.io) plays it in the background. Your login is read from the browser and
+only kept in memory.
+
+Want to change something? See [Development](docs/development.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
