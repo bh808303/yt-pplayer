@@ -1,6 +1,6 @@
 [project]
 name = "yt-pplayer"
-version = "0.1.4"
+version = "0.1.5"
 description = "YouTube Playlist Player for the terminal"
 requires-python = ">=3.11"
 license = "MIT"
