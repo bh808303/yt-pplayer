@@ -10,7 +10,7 @@ depends=('python' 'python-rich' 'python-textual' 'python-secretstorage' 'python-
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 optdepends=('jq: for yt-pplayer-toggle (show/hide on Hyprland / Omarchy)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('ca6c42ffe330e4e9ad225618dd3dfa3640d07cb3a6a0739d94d8127f369ceae5')
+sha256sums=('77c0b0ab84268b61ebddacf7a03fa8068da09ae4aa87d6b41e24eaf5033cdd3a')
 
 build() {
   cd "$pkgname-$pkgver"

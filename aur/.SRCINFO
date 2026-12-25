@@ -1,6 +1,6 @@
 pkgbase = yt-pplayer
 	pkgdesc = YouTube Playlist Player for the terminal: your playlists, ad-free, via yt-dlp and mpv
-	pkgver = 0.1.6
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/bh808303/yt-pplayer
 	arch = any
@@ -18,7 +18,7 @@ pkgbase = yt-pplayer
 	depends = mpv
 	depends = ffmpeg
 	optdepends = jq: for yt-pplayer-toggle (show/hide on Hyprland / Omarchy)
-	source = yt-pplayer-0.1.6.tar.gz::https://github.com/bh808303/yt-pplayer/archive/refs/tags/v0.1.6.tar.gz
-	sha256sums = ca6c42ffe330e4e9ad225618dd3dfa3640d07cb3a6a0739d94d8127f369ceae5
+	source = yt-pplayer-0.2.0.tar.gz::https://github.com/bh808303/yt-pplayer/archive/refs/tags/v0.2.0.tar.gz
+	sha256sums = 77c0b0ab84268b61ebddacf7a03fa8068da09ae4aa87d6b41e24eaf5033cdd3a
 
 pkgname = yt-pplayer
