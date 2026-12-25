@@ -1,28 +1,50 @@
 # yt-pplayer — YouTube Playlist Player
 
-![yt-pplayer on Omarchy: Super+M opens the player, picks a track, then hides and shows it while the music keeps playing](docs/demo.gif)
+![yt-pplayer on Omarchy: opening the player with a shortcut, picking a track, then hiding and showing it while the music keeps playing](docs/demo.gif)
 
-*Super+M opens the player; pressing it again hides it while the music keeps
-playing. ([Full-quality video](docs/demo.mp4))*
+*One shortcut opens the player; pressing it again hides it while the music keeps
+playing. The demo was recorded with Super+M; the setup below uses Super+Y, because
+Omarchy uses Super+M to minimize windows. ([Full-quality video](docs/demo.mp4))*
 
-Terminal audio player for your YouTube playlists. Uses your Chromium login
-(cookies read from the GNOME keyring), yt-dlp to list playlists and resolve
-audio streams, and a headless mpv for playback — so no YouTube ads. Non-music
-segments are skipped via SponsorBlock. mpv's MPRIS plugin makes media keys work.
+Terminal audio player for your YouTube playlists. Uses your browser's YouTube login
+(Chromium by default; cookies decrypted via the GNOME keyring), yt-dlp to list
+playlists and resolve audio streams, and a headless mpv for playback — so no YouTube
+ads. Non-music segments are skipped via SponsorBlock. With the optional `mpv-mpris`
+package, media keys work too.
 
 ## Install
 
-On Arch / Omarchy, build the package from the PKGBUILD in this repo
-(an AUR package is coming):
+On Arch / Omarchy, download the package from the
+[latest release](https://github.com/bh808303/yt-pplayer/releases/latest) and install
+it with `sudo pacman -U <file>`, or build it from the PKGBUILD in this repo (it's not
+in the AUR yet):
 
     git clone https://github.com/bh808303/yt-pplayer
     cd yt-pplayer/aur && makepkg -si
 
-yt-pplayer reuses your YouTube login from Chromium. If it finds you logged out
-(or the session went stale), press `l` to open YouTube in Chromium; once you're
-logged in, yt-pplayer picks up the new login by itself.
+### If it quits with `No module named 'yt_dlp'`
 
-From source, for development:
+Omarchy's own `yt-dlp` package is a single-file program that Python can't import by
+default. Point Python at it once, and again after an upgrade to a new Python version
+(3.14 to 3.15, say):
+
+    mkdir -p "$(/usr/bin/python3 -m site --user-site)"
+    echo /usr/bin/yt-dlp > "$(/usr/bin/python3 -m site --user-site)/yt-dlp-zipapp.pth"
+
+Arch's `yt-dlp` from the `extra` repo doesn't need this. It doesn't pull in a
+JavaScript runtime, though, which YouTube needs to hand out streams when you're logged
+in: install `nodejs` or `deno` if you have neither.
+
+### YouTube login
+
+yt-pplayer reuses the YouTube login from your browser: Chromium, unless you set
+`YT_PPLAYER_BROWSER` (see [Config](#config-env-vars)). If it finds you logged out (or
+the session went stale), press `l` to open YouTube in that browser. Once you're logged
+in, yt-pplayer picks up the new login by itself; with Firefox, press `ctrl+r`.
+
+### From source
+
+For development:
 
     ./setup.sh                          # venv on top of the system yt-dlp
     .venv/bin/yt-pplayer
@@ -51,7 +73,8 @@ Rerun `./setup.sh` after a Python upgrade breaks the venv.
 
 ## Config (env vars)
 
-- `YT_PPLAYER_BROWSER` — default `chromium`
+- `YT_PPLAYER_BROWSER` — browser to read the YouTube login from, default `chromium`;
+  also `chrome`, `brave`, `edge`, `firefox`, `opera` or `vivaldi`
 - `YT_PPLAYER_KEYRING` — default `GNOMEKEYRING`
 - `YT_PPLAYER_LOUDNESS` — volume normalization target in LUFS, default `-14`
   (YouTube's own level); `off` starts with normalization off
@@ -63,6 +86,13 @@ Rerun `./setup.sh` after a Python upgrade breaks the venv.
   Tracks already downloaded keep their format
 - `YT_PPLAYER_THEME` — a built-in Textual theme (e.g. `nord`) instead of following
   the Omarchy theme
+
+To make a setting apply to the Omarchy shortcut too, put it in a file such as
+`~/.config/uwsm/env.d/20-yt-pplayer`, then log out and back in:
+
+```sh
+export YT_PPLAYER_BROWSER=chrome
+```
 
 By default the colors come from the active Omarchy theme
 (`~/.local/state/omarchy/current/theme/colors.toml`) and follow
@@ -98,11 +128,13 @@ artist, so other players show them properly. A hidden `.yt-pplayer.json` in each
 folder lists the finished tracks and their SponsorBlock skips. A track that's in
 two offline playlists is hard-linked, so it takes disk space only once (on FAT and
 exFAT disks it's copied). yt-pplayer only deletes files it downloaded itself, so other
-files in those folders are safe. Only one yt-pplayer can run at a time. Which playlists are kept offline is
-stored in `~/.local/state/yt-pplayer/offline.json`; if that file is lost, the downloaded
-tracks stay, and pressing `o` on the playlist picks them up again.
+files in those folders are safe. Only one yt-pplayer can run at a time.
 
-## Omarchy: Super+M to show/hide
+Which playlists are kept offline is stored in
+`~/.local/state/yt-pplayer/offline.json`; if that file is lost, the
+downloaded tracks stay, and pressing `o` on the playlist picks them up again.
+
+## Omarchy: Super+Y to show/hide
 
 `yt-pplayer-toggle` (installed by the package, or `omarchy/yt-pplayer-toggle`
 in this repo) starts the player on a hidden special workspace, and on later
@@ -112,7 +144,14 @@ Closing the window (Super+W) or pressing `q` stops it.
 `~/.config/hypr/bindings.lua`:
 
 ```lua
-o.bind("SUPER + M", "YouTube Playlist Player", "yt-pplayer-toggle")
+o.bind("SUPER + Y", "YouTube Playlist Player", "yt-pplayer-toggle")
+```
+
+Omarchy's Super+M (minimize) ignores windows on special workspaces, so it does nothing
+in the player. To make it hide the player and still minimize every other window, add:
+
+```lua
+o.rebind("SUPER + M", "Minimize window to the dock", [[if [ "$(hyprctl activewindow -j | jq -r .workspace.name)" = special:music ]; then yt-pplayer-toggle; else omarchy-hyprland-window-minimize; fi]])
 ```
 
 `~/.config/hypr/hyprland.lua`:

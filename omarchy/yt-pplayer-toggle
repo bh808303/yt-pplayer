@@ -1,5 +1,5 @@
 #!/bin/bash
-# Super+M on Omarchy: start yt-pplayer, or show/hide it. It lives on the special
+# Bind this to a key on Omarchy (e.g. Super+Y): start yt-pplayer, or show/hide it. It lives on the special
 # workspace "music", so hiding it keeps the music playing.
 
 CLASS=org.omarchy.yt-pplayer
