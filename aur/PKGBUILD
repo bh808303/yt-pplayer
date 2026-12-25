@@ -11,7 +11,7 @@ makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel
 optdepends=('mpv-mpris: media keys and desktop media widgets'
             'jq: for yt-pplayer-toggle (show/hide on Hyprland / Omarchy)')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('712ae7979ae3b941de8160e9127fb8a41ceb716f9eedab4aac1a8ad6d2573656')
+sha256sums=('ca6c42ffe330e4e9ad225618dd3dfa3640d07cb3a6a0739d94d8127f369ceae5')
 
 build() {
   cd "$pkgname-$pkgver"
