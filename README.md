@@ -24,16 +24,18 @@ in the AUR yet):
 
 ### If it quits with `No module named 'yt_dlp'`
 
-Omarchy's own `yt-dlp` package is a single-file program that Python can't import by
-default. Point Python at it once, and again after an upgrade to a new Python version
-(3.14 to 3.15, say):
+This happens in 0.1.4 and older with Omarchy's own `yt-dlp` package, a single-file
+program that Python can't import by default. Newer versions find it by themselves. If you
+can't update, point Python at it:
 
     mkdir -p "$(/usr/bin/python3 -m site --user-site)"
     echo /usr/bin/yt-dlp > "$(/usr/bin/python3 -m site --user-site)/yt-dlp-zipapp.pth"
 
-Arch's `yt-dlp` from the `extra` repo doesn't need this. It doesn't pull in a
-JavaScript runtime, though, which YouTube needs to hand out streams when you're logged
-in: install `nodejs` or `deno` if you have neither.
+### If tracks don't play when you're logged in
+
+YouTube then needs a JavaScript runtime to hand out streams. Omarchy's `yt-dlp` pulls in
+`nodejs`; Arch's `yt-dlp` from the `extra` repo doesn't, so install `nodejs` or `deno` if
+you have neither.
 
 ### YouTube login
 
