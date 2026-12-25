@@ -16,6 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
+from .driver import HangupSafeDriver
 from .offline import RESERVE_BYTES, Offline, estimate, fmt_size
 from .player import Mpv
 from .theme import load_omarchy_theme, theme_stamp
@@ -112,7 +113,7 @@ class YtPPlayer(App):
     ]
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(driver_class=HangupSafeDriver)
         self.yt = YouTube()
         self.mpv = Mpv(self.on_mpv_event)
         self.playlists: list[Playlist] = []
