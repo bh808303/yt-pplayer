@@ -3,6 +3,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import unittest
 import wave
 from concurrent.futures import Future
@@ -182,6 +183,15 @@ class AppTest(unittest.IsolatedAsyncioTestCase):
         await self.playing(12)
         await self.app.action_volume(-10)
         await until(lambda: self.app.volume == 90)
+
+    async def test_waits_until_the_stream_is_available(self):
+        self.yt.slow["p0"] = ready = Future()
+        ready.set_result(Stream(sound("long", 30), {}, 9e12, available_at=time.time() + 1))
+        self.show("p", 3)
+        self.app.start_queue(0)
+        await asyncio.sleep(.6)
+        self.assertIsNone(self.app.mpv.entry)
+        await self.playing(0)
 
     async def test_same_track_twice_while_resolving(self):
         self.yt.slow["p2"] = slow = Future()

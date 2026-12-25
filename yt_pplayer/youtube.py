@@ -30,6 +30,10 @@ SPONSORBLOCK_CATEGORIES = ["sponsor", "selfpromo", "interaction", "music_offtopi
 # What YouTube calls a playlist entry whose video was taken down or made private.
 GONE_TITLES = ("[Private video]", "[Deleted video]", "[Unavailable video]")
 
+# YouTube needs a JavaScript runtime to hand out streams, at least when logged in. yt-dlp only
+# looks for deno by itself, and its config files don't apply here; it uses what's installed.
+JS_RUNTIMES = ("deno", "node", "bun", "quickjs")
+
 # Commands that open each yt-dlp browser name, tried in order (xdg-open as a last resort).
 BROWSER_COMMANDS = {
     "brave": ["brave", "brave-browser"],
@@ -73,6 +77,7 @@ class Stream:
     headers: dict[str, str]
     expires: float
     segments: list[tuple[float, float]] = field(default_factory=list)
+    available_at: float = 0  # YouTube refuses the stream (403) until then, a few seconds at most
 
 
 class YouTube:
@@ -126,7 +131,7 @@ class YouTube:
         key = "flat" if flat else "full"
         ydl = getattr(self._local, key, None)
         if ydl is None:
-            opts = {"quiet": True, "no_warnings": True, "noprogress": True, "logger": _SilentLogger()}
+            opts = _base_options()
             if flat:
                 opts["extract_flat"] = "in_playlist"
                 # Fail on a half-received playlist instead of returning part of it: the
@@ -251,6 +256,7 @@ class YouTube:
             headers=info.get("http_headers") or {},
             expires=float(expire) or time.time() + 3600,
             segments=sponsorblock(track_id),
+            available_at=info.get("available_at") or 0,
         )
 
     def download(self, track_id: str, dest: Path, name: str, fmt: str, progress) -> Path:
@@ -273,7 +279,7 @@ class YouTube:
             {"key": "FFmpegMetadata", "add_metadata": True},
         ]
         opts = {
-            "quiet": True, "no_warnings": True, "noprogress": True, "logger": _SilentLogger(),
+            **_base_options(),
             "format": formats.get(fmt, "bestaudio/best"),
             "outtmpl": str(dest / (name.replace("%", "%%") + ".%(ext)s")),
             "continuedl": False, "progress_hooks": [progress], "postprocessors": postprocessors,
@@ -298,6 +304,11 @@ def sponsorblock(track_id: str) -> list[tuple[float, float]]:
     except Exception:
         return []  # 404 = no segments; network errors are not worth failing playback over
     return sorted((float(s["segment"][0]), float(s["segment"][1])) for s in data if s.get("actionType") == "skip")
+
+
+def _base_options() -> dict:
+    return {"quiet": True, "no_warnings": True, "noprogress": True, "logger": _SilentLogger(),
+            "js_runtimes": {name: {} for name in JS_RUNTIMES}}
 
 
 def _read_json(path: Path, default):

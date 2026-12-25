@@ -437,6 +437,7 @@ class YtPPlayer(App):
                 future.add_done_callback(lambda f: f.cancelled() or f.exception())
                 stream = await asyncio.shield(future)
                 url, headers, segments = stream.url, stream.headers, stream.segments
+                await asyncio.sleep(min(max(stream.available_at - time.time(), 0), 15))
             if not self.mpv.running:
                 volume, muted = self.volume, self.muted  # a new mpv reports its own values
                 await self.start_mpv()

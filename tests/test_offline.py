@@ -437,6 +437,23 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(bad, [])
         self.assertEqual(list(youtube.CACHE_DIR.glob("race*.tmp")), [])
 
+    def test_js_runtimes_are_enabled(self):
+        # Without one, YouTube offers no formats to a logged-in user.
+        seen = []
+
+        class YDL:
+            def __init__(self, opts): seen.append(opts)
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def extract_info(self, *_a, **_k): return {"requested_downloads": [{"filepath": "x"}]}
+        with mock.patch.object(youtube.yt_dlp, "YoutubeDL", YDL), \
+                mock.patch.object(self.yt, "_cookiejar", lambda: None):
+            self.yt._ydl(flat=False)
+            self.yt.download("a", Path("."), "n", "original", None)
+        self.assertEqual(len(seen), 2)
+        for opts in seen:
+            self.assertIn("node", opts["js_runtimes"])
+
     def test_cancelled_stream_is_resolved_again(self):
         gate = threading.Event()
         with mock.patch.object(self.yt, "_resolve", lambda i: gate.wait(5) and youtube.Stream(i, {}, 9e12)):
