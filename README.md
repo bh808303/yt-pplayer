@@ -138,22 +138,17 @@ downloaded tracks stay, and pressing `o` on the playlist picks them up again.
 
 ## Omarchy: Super+Y to show/hide
 
-`yt-pplayer-toggle` (installed by the package, or `omarchy/yt-pplayer-toggle`
-in this repo) starts the player on a hidden special workspace, and on later
-presses shows or hides it (this needs `jq`) — the music keeps playing while it's hidden.
-Closing the window (Super+W) or pressing `q` stops it.
+`yt-pplayer-toggle` (installed by the package, or `omarchy/yt-pplayer-toggle` in this
+repo) starts the player as a floating window, and on later presses hides it or shows it
+on the workspace you're on (this needs `jq`). The music keeps playing while it's hidden.
+Omarchy's own Super+M (minimize) works too, and Super+Y brings the player back from the
+dock. Closing the window (Super+W) or pressing `q` stops it.
+The package also adds the player to the app launcher, with its own icon in the dock.
 
 `~/.config/hypr/bindings.lua`:
 
 ```lua
 o.bind("SUPER + Y", "YouTube Playlist Player", "yt-pplayer-toggle")
-```
-
-Omarchy's Super+M (minimize) ignores windows on special workspaces, so it does nothing
-in the player. To make it hide the player and still minimize every other window, add:
-
-```lua
-o.rebind("SUPER + M", "Minimize window to the dock", [[if [ "$(hyprctl activewindow -j | jq -r .workspace.name)" = special:music ]; then yt-pplayer-toggle; else omarchy-hyprland-window-minimize; fi]])
 ```
 
 `~/.config/hypr/hyprland.lua`:
@@ -162,8 +157,10 @@ o.rebind("SUPER + M", "Minimize window to the dock", [[if [ "$(hyprctl activewin
 o.window("org.omarchy.yt-pplayer", { float = true })
 o.window("org.omarchy.yt-pplayer", { center = true })
 o.window("org.omarchy.yt-pplayer", { size = { 1100, 700 } })
-o.window("org.omarchy.yt-pplayer", { workspace = "special:music" })
 ```
+
+Coming from 0.1.5 or older? Remove the `workspace = "special:music"` window rule, and the
+Super+M binding if you added it: both are no longer needed.
 
 ## Tests
 

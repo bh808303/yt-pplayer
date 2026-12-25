@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube Playlist Player
+Comment=Play your YouTube playlists, or show/hide the player
+Exec=yt-pplayer-toggle
+Icon=yt-pplayer
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=youtube;music;playlist;yt-pplayer;
+StartupWMClass=org.omarchy.yt-pplayer
+StartupNotify=false

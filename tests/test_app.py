@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import signal
 import subprocess
@@ -258,12 +259,19 @@ class ToggleTest(unittest.TestCase):
         self.bin = self.dir / "bin"
         self.bin.mkdir(parents=True)
         self.script = Path(__file__).parent.parent / "omarchy/yt-pplayer-toggle"
-        for tool in ("bash", "flock", "sleep", "jq", "cat"):
+        for tool in ("bash", "flock", "sleep", "jq", "cat", "cp"):
             os.symlink(f"/usr/bin/{tool}", self.bin / tool)
-        self.stub("hyprctl", f'[ "$1" = clients ] && {{ cat {self.dir}/clients; exit; }}; echo "$2" >>{self.dir}/log')
+        self.stub("hyprctl", f'[ "$1" = clients ] && {{ cat {self.dir}/clients; exit; }}; '
+                  f'[ "$1" = activeworkspace ] && {{ cat {self.dir}/active; exit; }}; echo "$2" >>{self.dir}/log')
         self.stub("omarchy-launch-tui", f'echo launch >>{self.dir}/log; sleep .5; '
-                  f"echo '[{{\"class\":\"org.omarchy.yt-pplayer\",\"workspace\":{{\"name\":\"special:music\"}}}}]' >{self.dir}/clients")
+                  f"cp {self.dir}/opened {self.dir}/clients")
         (self.dir / "clients").write_text("[]")
+        self.window("2", "opened")
+        (self.dir / "active").write_text('{"id": 2, "name": "2"}')
+
+    def window(self, workspace, file="clients"):
+        (self.dir / file).write_text(json.dumps(
+            [{"class": "org.omarchy.yt-pplayer", "address": "0xabc", "workspace": {"name": workspace}}]))
 
     def stub(self, name, body):
         (self.bin / name).write_text(f"#!/usr/bin/bash\n{body}\n")
@@ -283,7 +291,32 @@ class ToggleTest(unittest.TestCase):
             p.communicate(timeout=10)
         self.assertEqual(self.log(), "launch\n")
         self.press().communicate(timeout=10)
-        self.assertIn("toggle_special", self.log())
+        self.assertIn('workspace = "special:music", follow = false, window = "address:0xabc"', self.log())
+
+    def test_shows_on_the_current_workspace(self):
+        # Hidden, minimized to the dock, or left on another workspace.
+        for workspace in ("special:music", "special:minimized", "5"):
+            (self.dir / "log").unlink(missing_ok=True)
+            self.window(workspace)
+            self.press().communicate(timeout=10)
+            move, focus = self.log().splitlines()
+            self.assertIn('workspace = "2"', move)
+            self.assertIn('hl.dsp.focus({ window = "address:0xabc" })', focus)
+
+    def test_named_workspace(self):
+        (self.dir / "active").write_text('{"id": -1337, "name": "my mail"}')
+        self.window("special:music")
+        self.press().communicate(timeout=10)
+        self.assertIn('workspace = "name:my mail"', self.log())
+        (self.dir / "log").unlink()
+        self.window("my mail")
+        self.press().communicate(timeout=10)
+        self.assertIn('workspace = "special:music"', self.log())
+
+    def test_old_window_rule(self):
+        self.window("special:music", "opened")
+        self.press().communicate(timeout=10)
+        self.assertIn('workspace = "2"', self.log())
 
     def test_without_jq_or_hyprctl(self):
         (self.bin / "jq").unlink()

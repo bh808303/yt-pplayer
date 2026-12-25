@@ -1,8 +1,10 @@
 #!/bin/bash
-# Bind this to a key on Omarchy (e.g. Super+Y): start yt-pplayer, or show/hide it. It lives on the special
-# workspace "music", so hiding it keeps the music playing.
+# Bind this to a key on Omarchy (e.g. Super+Y): start yt-pplayer, or show/hide it.
+# It's a normal window on the current workspace while shown, and waits on the special
+# workspace "music" while hidden, so the music keeps playing.
 
 CLASS=org.omarchy.yt-pplayer
+HIDDEN=special:music
 
 fail() {
   echo "yt-pplayer-toggle: $1" >&2
@@ -10,11 +12,22 @@ fail() {
   exit 1
 }
 
-# Fails if the windows can't be listed: that must not look like "not running".
-player_workspace() {
+# Prints "address workspace". Fails if the windows can't be listed: that must not look
+# like "not running".
+find_player() {
   local clients
   clients=$(hyprctl clients -j) || return 1
-  jq -r --arg c "$CLASS" 'first(.[] | select(.class == $c) | .workspace.name) // empty' <<<"$clients"
+  jq -r --arg c "$CLASS" 'first(.[] | select(.class == $c) | "\(.address) \(.workspace.name)") // empty' <<<"$clients"
+}
+
+# The special workspace is only for hiding: while one is open, it takes all clicks.
+show() {
+  hyprctl dispatch "hl.dsp.window.move({ workspace = \"$2\", follow = false, window = \"address:$1\" })" >/dev/null
+  hyprctl dispatch "hl.dsp.focus({ window = \"address:$1\" })" >/dev/null
+}
+
+hide() {
+  hyprctl dispatch "hl.dsp.window.move({ workspace = \"$HIDDEN\", follow = false, window = \"address:$1\" })" >/dev/null
 }
 
 command -v jq >/dev/null || fail "jq is not installed: sudo pacman -S jq"
@@ -23,18 +36,24 @@ command -v jq >/dev/null || fail "jq is not installed: sudo pacman -S jq"
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/yt-pplayer-toggle.lock"
 flock -n 9 || exit 0
 
-workspace=$(player_workspace) || fail "could not list the windows (hyprctl)"
+player=$(find_player) && active=$(hyprctl activeworkspace -j) || fail "could not list the windows (hyprctl)"
+name=$(jq -r .name <<<"$active")
+target=$(jq -r 'if .id > 0 then .id else "name:" + .name end' <<<"$active")
+read -r address workspace <<<"$player"
 
-if [[ -z $workspace ]]; then
+if [[ -z $address ]]; then
   omarchy-launch-tui yt-pplayer 9>&- &
   # Hold the lock until the window is there.
   for _ in {1..50}; do
-    [[ -n $(player_workspace) ]] && break
+    read -r address workspace <<<"$(find_player)"
+    [[ -n $address ]] && break
     sleep 0.1
   done
-elif [[ $workspace == special:music ]]; then
-  hyprctl dispatch 'hl.dsp.workspace.toggle_special("music")' >/dev/null
+  # Setups for 0.1.5 and older have a window rule that opens it on the special workspace.
+  [[ $workspace == "$HIDDEN" ]] && show "$address" "$target"
+elif [[ $workspace == "$name" ]]; then
+  hide "$address"
 else
-  # Moved to a regular workspace by hand: just bring it into focus.
-  hyprctl dispatch "hl.dsp.focus({ window = \"class:$CLASS\" })" >/dev/null
+  show "$address" "$target"
 fi
+exit 0
