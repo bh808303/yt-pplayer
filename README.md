@@ -2,9 +2,7 @@
 
 **Play your own YouTube playlists in the terminal, without ads.**
 
-![Opening the player with a shortcut, picking a track, then hiding and showing it while the music keeps playing](docs/demo.gif)
-
-<sub>[Watch in full quality](docs/demo.mp4)</sub>
+![yt-pplayer with a list of playlists on the left, the tracks of the open playlist on the right, and the playing track below](docs/screenshot.png)
 
 - **Your playlists, ready to go.** It uses the YouTube login from your browser.
 - **Just the music.** No ads, and [SponsorBlock](https://sponsor.ajay.app) skips the parts that aren't music.
