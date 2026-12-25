@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import random
 import signal
+import sys
+import time
 
 from rich.text import Text
 from textual import on, work
@@ -17,7 +20,7 @@ from textual.widgets import DataTable, Footer, Input, OptionList, ProgressBar, S
 from textual.widgets.option_list import Option
 
 from .driver import HangupSafeDriver
-from .offline import RESERVE_BYTES, Offline, estimate, fmt_size
+from .offline import RESERVE_BYTES, STATE_FILE, Offline, estimate, fmt_size
 from .player import Mpv
 from .theme import load_omarchy_theme, theme_stamp
 from .youtube import NotLoggedIn, Playlist, Track, YouTube
@@ -115,7 +118,7 @@ class YtPPlayer(App):
     def __init__(self) -> None:
         super().__init__(driver_class=HangupSafeDriver)
         self.yt = YouTube()
-        self.mpv = Mpv(self.on_mpv_event)
+        self.mpv = Mpv(self.on_mpv_event, self.on_mpv_exit)
         self.playlists: list[Playlist] = []
         self.shown: Playlist | None = None     # playlist in the track table
         self.tracks: list[Track] = []           # tracks of the shown playlist
@@ -136,6 +139,7 @@ class YtPPlayer(App):
         self.volume = 100.0
         self.muted = False
         self.loading = False
+        self.stopped = False                    # playback gave up or mpv is gone: space retries
         self.errors_in_row = 0
         self.theme_stamp = 0.0
         self.theme_count = 0
@@ -190,15 +194,18 @@ class YtPPlayer(App):
         table = self.query_one("#tracks", DataTable)
         table.border_title = "Tracks"
         try:
-            await self.mpv.start()
-            await self.mpv.set_loudness(self.loudness if self.normalize else None)
+            await self.start_mpv()
         except Exception as e:
-            self.notify(f"Could not start mpv: {e}", severity="error", timeout=30)
+            self.notify(f"Could not start mpv: {e}", severity="error", timeout=30, markup=False)
         self.set_playlists(self.yt.cached_playlists())
         self.query_one("#playlists").focus()
         self.refresh_playlists()
         self.set_interval(2, self.watch_login)
         self.set_interval(1, self.update_offline)
+
+    async def start_mpv(self) -> None:
+        await self.mpv.start()
+        await self.mpv.set_loudness(self.loudness if self.normalize else None)
 
     # -- loading ---------------------------------------------------------
 
@@ -236,7 +243,7 @@ class YtPPlayer(App):
             self.set_logged_out(True)
         except Exception as e:
             reason = str(e).removeprefix("ERROR: ")
-            self.notify(f"Could not load playlists: {reason}", severity="error", timeout=20)
+            self.notify(f"Could not load playlists: {reason}", severity="error", timeout=20, markup=False)
         else:
             if self.logged_out:
                 self.notify("Logged in to YouTube")
@@ -263,7 +270,7 @@ class YtPPlayer(App):
         try:
             self.yt.open_login()
         except OSError as e:
-            self.notify(f"Could not open the browser: {e}", severity="error")
+            self.notify(f"Could not open the browser: {e}", severity="error", markup=False)
             return
         self.notify("Log in to YouTube in the browser; yt-pplayer continues once you're in.", timeout=10)
 
@@ -276,7 +283,7 @@ class YtPPlayer(App):
     async def open_playlist(self, playlist: Playlist, focus: bool = True) -> None:
         self.shown = playlist
         cached = self.yt.cached_tracks(playlist)
-        self.show_tracks(cached)
+        self.show_tracks(self.playable(cached))
         if focus:
             self.query_one("#tracks").focus()
         self.tracks_note = "refreshing…"
@@ -284,18 +291,24 @@ class YtPPlayer(App):
         try:
             fresh = await asyncio.to_thread(self.yt.fetch_tracks, playlist)
         except Exception as e:
-            self.notify(f"Could not load playlist: {e}", severity="error", timeout=10)
+            self.notify(f"Could not load playlist: {e}", severity="error", timeout=10, markup=False)
             fresh = cached
-        if self.shown is playlist and [t.id for t in fresh] != [t.id for t in cached]:
-            self.show_tracks(fresh)
+        if [(t.id, t.available) for t in fresh] != [(t.id, t.available) for t in cached]:
+            if self.shown is playlist:
+                self.show_tracks(self.playable(fresh))
             if self.offline and playlist.id in self.offline.playlists:
                 self.offline.refresh()  # tracks added/removed on YouTube
         self.tracks_note = ""
         self.update_offline(force=True)
 
+    def playable(self, tracks: list[Track]) -> list[Track]:
+        """Without tracks that are gone from YouTube, unless there's a downloaded copy."""
+        return [t for t in tracks if t.available or (self.offline and self.offline.local(t.id))]
+
     def show_tracks(self, tracks: list[Track]) -> None:
         self.tracks = tracks
-        self.query_one("#tracks", DataTable).border_title = self.shown.title if self.shown else "Tracks"
+        self.query_one("#tracks", DataTable).border_title = Text(
+            self.shown.title if self.shown else "Tracks")  # Text: a str is parsed as [markup]
         self.fill_table()
 
     def fill_table(self, follow: bool = False) -> None:
@@ -381,6 +394,7 @@ class YtPPlayer(App):
         self.queue = list(self.tracks)
         self.queue_playlist = self.shown
         self.history.clear()
+        self.current = None  # an index into the previous queue: not part of this history
         self.build_order(index)
         self.play(index)
 
@@ -405,34 +419,54 @@ class YtPPlayer(App):
         index = self.current
         track = self.queue[index]
         self.loading = True
+        self.stopped = False
+        self.mpv.entry = None  # from here on, events are about a previous track
         self.segments = []
         self.time_pos = self.duration = None
         self.update_now_playing()
         self.fill_table(follow=True)
-        local = self.offline.local(track.id) if self.offline else None
-        if local is not None:
-            path, self.segments = local
-            await self.mpv.play(str(path), {}, f"{track.title} — {track.channel}")
-            self.errors_in_row = 0
-            self.prefetch()
-            return
+        self.yt.cancel_queued(keep=track.id)
         try:
-            stream = await asyncio.wrap_future(self.yt.stream(track.id))
+            local = self.offline.local(track.id) if self.offline else None
+            if local is not None:
+                url, headers, segments = str(local[0]), {}, local[1]
+            else:
+                # Shielded: skipping past this track must not cancel a resolution that
+                # another load of the same track may be waiting for.
+                future = asyncio.wrap_future(self.yt.stream(track.id))
+                future.add_done_callback(lambda f: f.cancelled() or f.exception())
+                stream = await asyncio.shield(future)
+                url, headers, segments = stream.url, stream.headers, stream.segments
+            if not self.mpv.running:
+                volume, muted = self.volume, self.muted  # a new mpv reports its own values
+                await self.start_mpv()
+                await self.mpv.command("set_property", "volume", volume)
+                await self.mpv.command("set_property", "mute", muted)
+            self.segments = segments
+            if not await self.mpv.play(url, headers, f"{track.title} — {track.channel}"):
+                raise RuntimeError("mpv did not respond")
         except Exception as e:
-            self.loading = False
-            self.errors_in_row += 1
             # yt-dlp messages look like "ERROR: [youtube] <id>: Video unavailable".
-            reason = str(e).rsplit(": ", 1)[-1]
-            self.notify(f"Skipped “{track.title}”: {reason}", severity="warning", timeout=6)
-            if self.errors_in_row < 5 and self.current == index:
-                self.play(self.order[(self.pos + 1) % len(self.order)], record=False)
+            self.playback_failed(str(e).rsplit(": ", 1)[-1])
             return
-        if self.current != index:
-            return  # user skipped while we were resolving
-        self.segments = stream.segments
-        await self.mpv.play(stream.url, stream.headers, f"{track.title} — {track.channel}")
-        self.errors_in_row = 0
         self.prefetch()
+
+    def playback_failed(self, reason: str) -> None:
+        """The current track can't be played: go to the next, unless that keeps failing."""
+        track = self.queue[self.current]
+        self.loading = False
+        self.mpv.entry = None
+        self.yt.forget_stream(track.id)
+        self.errors_in_row += 1
+        self.notify(f"Skipped “{track.title}”: {reason}", severity="warning", timeout=6, markup=False)
+        if self.errors_in_row < 5 and len(self.order) > 1:
+            self.play(self.order[(self.pos + 1) % len(self.order)], record=False)
+            return
+        self.errors_in_row = 0
+        self.stopped = True
+        self.notify("Playback stopped after repeated errors. Press space to try again.",
+                    severity="error", timeout=10)
+        self.update_now_playing()
 
     def prefetch(self) -> None:
         """Resolve the likely next tracks in the background so skipping is instant."""
@@ -441,6 +475,8 @@ class YtPPlayer(App):
         nexts = [self.order[(self.pos + 1) % len(self.order)], self.random_next]
         for index in (i for i in nexts if i is not None):
             track_id = self.queue[index].id
+            if not self.queue[index].available:
+                continue
             if not (self.offline and self.offline.local(track_id)):
                 self.yt.stream(track_id)
 
@@ -492,7 +528,9 @@ class YtPPlayer(App):
         self.update_now_playing()
 
     async def action_pause(self) -> None:
-        if self.current is not None:
+        if self.current is not None and self.stopped:
+            self.load_current()
+        elif self.current is not None:
             await self.mpv.command("cycle", "pause")
         else:
             self.action_random()
@@ -508,14 +546,17 @@ class YtPPlayer(App):
         await self.mpv.command("cycle", "mute")
 
     def action_refresh(self) -> None:
+        if self.offline:
+            self.offline.resume()  # retry paused and failed downloads
         self.refresh_playlists(reload_cookies=True)
         if self.shown:
             self.open_playlist(self.shown, focus=False)
 
     async def action_quit(self) -> None:
+        self.workers.cancel_group(self, "play")
+        await self.mpv.stop()
         if self.offline:
             await asyncio.to_thread(self.offline.shutdown)  # aborts and removes a partial download
-        await self.mpv.stop()
         self.yt.shutdown()
         self.exit()
 
@@ -526,7 +567,8 @@ class YtPPlayer(App):
         if kind in ("paused", "error"):
             severity = "warning" if kind == "paused" else "information"
             try:
-                self.call_from_thread(self.notify, message, severity=severity, timeout=8)
+                self.call_from_thread(self.notify, message, severity=severity, timeout=8,
+                                      markup=False)
             except RuntimeError:
                 pass  # app not running (yet, or any more)
 
@@ -597,25 +639,25 @@ class YtPPlayer(App):
             if not done:
                 off.remove_playlist(playlist, keep=False)
                 self.update_offline(force=True)
-                self.notify(f"“{playlist.title}” is no longer kept offline")
+                self.notify(f"“{playlist.title}” is no longer kept offline", markup=False)
                 return
             def answer(choice: str | None) -> None:
                 if choice:
                     off.remove_playlist(playlist, keep=choice == "keep")
                     self.update_offline(force=True)
                     self.notify(f"“{playlist.title}” is no longer kept offline"
-                                + ("; downloaded tracks kept" if choice == "keep" else ""))
+                                + ("; downloaded tracks kept" if choice == "keep" else ""), markup=False)
             self.ask(f"Stop keeping “{playlist.title}” offline? {len(done)} downloaded "
                      f"track{'s' if len(done) != 1 else ''} ({fmt_size(off.size_in(playlist))}).\n"
                      "Tracks that are also in another offline playlist stay.",
                      {"d": "delete", "k": "keep"}, "d delete them · k keep them · esc cancel", answer)
             return
         if not self.yt.has_cached_tracks(playlist):
-            self.notify(f"Loading “{playlist.title}”…", timeout=3)
+            self.notify(f"Loading “{playlist.title}”…", timeout=3, markup=False)
             try:
                 tracks = await asyncio.to_thread(self.yt.fetch_tracks, playlist)
             except Exception as e:
-                self.notify(f"Could not load playlist: {e}", severity="error", timeout=10)
+                self.notify(f"Could not load playlist: {e}", severity="error", timeout=10, markup=False)
                 return
         missing = off.missing(tracks)
         summary, problem = self.space_problem(missing)
@@ -649,15 +691,28 @@ class YtPPlayer(App):
                 self.muted = bool(value)
             self.update_now_playing()
         elif event == "file-loaded":
-            self.loading = False
-            self.update_now_playing()
+            if self.mpv.entry is not None:
+                self.loading = False
+                self.errors_in_row = 0
+                self.update_now_playing()
         elif event == "end-file":
+            if self.mpv.entry is None or msg.get("playlist_entry_id") != self.mpv.entry:
+                return  # the previous track ended while the next one is being loaded
             reason = msg.get("reason")
             if reason == "eof":
                 self.action_next()
-            elif reason == "error" and not self.loading:
-                self.notify("Playback error, skipping", severity="warning")
-                self.action_next()
+            elif reason == "error":
+                self.playback_failed(msg.get("file_error") or "playback error")
+
+    def on_mpv_exit(self) -> None:
+        """mpv is gone. It's started again for the next track, not right away: it may have
+        been closed on purpose, or crash again on this one."""
+        self.loading = False
+        self.mpv.entry = None
+        self.stopped = True
+        if self.current is not None:
+            self.notify("mpv stopped. Press space to play again.", severity="warning", timeout=10)
+        self.update_now_playing()
 
     def skip_segments(self) -> None:
         pos = self.time_pos
@@ -677,7 +732,7 @@ class YtPPlayer(App):
             text.append("Nothing playing — pick a playlist, then a track (or press r)", style="dim")
         else:
             track = self.queue[self.current]
-            state = "…" if self.loading else ("⏸" if self.paused else "▶")
+            state = "…" if self.loading else ("⏸" if self.paused or self.stopped else "▶")
             text.append(f"{state} ", style="bold")
             text.append(track.title, style="bold")
             if track.channel:
@@ -700,5 +755,25 @@ class YtPPlayer(App):
         bar.update(total=total or 100, progress=self.time_pos or 0)
 
 
+def single_instance(wait: float = 5):
+    """A lock held as long as this process runs, or None if another yt-pplayer has it. Two
+    would download into, and clean up, the same folders. Waits for one that's just quitting."""
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE_FILE.parent / "lock", "w")
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.monotonic() > deadline:
+                lock.close()
+                return None
+            time.sleep(0.1)
+
+
 def main() -> None:
+    lock = single_instance()
+    if lock is None:
+        sys.exit("yt-pplayer is already running.")
     YtPPlayer().run()

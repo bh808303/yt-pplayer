@@ -3,10 +3,35 @@
 # workspace "music", so hiding it keeps the music playing.
 
 CLASS=org.omarchy.yt-pplayer
-workspace=$(hyprctl clients -j | jq -r --arg c "$CLASS" 'first(.[] | select(.class == $c) | .workspace.name) // empty')
+
+fail() {
+  echo "yt-pplayer-toggle: $1" >&2
+  command -v notify-send >/dev/null && notify-send "yt-pplayer" "$1"
+  exit 1
+}
+
+# Fails if the windows can't be listed: that must not look like "not running".
+player_workspace() {
+  local clients
+  clients=$(hyprctl clients -j) || return 1
+  jq -r --arg c "$CLASS" 'first(.[] | select(.class == $c) | .workspace.name) // empty' <<<"$clients"
+}
+
+command -v jq >/dev/null || fail "jq is not installed: sudo pacman -S jq"
+
+# A press while the player is still starting does nothing, instead of starting another.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/yt-pplayer-toggle.lock"
+flock -n 9 || exit 0
+
+workspace=$(player_workspace) || fail "could not list the windows (hyprctl)"
 
 if [[ -z $workspace ]]; then
-  exec omarchy-launch-tui yt-pplayer
+  omarchy-launch-tui yt-pplayer 9>&- &
+  # Hold the lock until the window is there.
+  for _ in {1..50}; do
+    [[ -n $(player_workspace) ]] && break
+    sleep 0.1
+  done
 elif [[ $workspace == special:music ]]; then
   hyprctl dispatch 'hl.dsp.workspace.toggle_special("music")' >/dev/null
 else

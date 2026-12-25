@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -25,6 +26,9 @@ CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "yt
 # Segments skipped inside a track. Intro/outro are left out on purpose: in DJ mixes
 # those are usually music.
 SPONSORBLOCK_CATEGORIES = ["sponsor", "selfpromo", "interaction", "music_offtopic"]
+
+# What YouTube calls a playlist entry whose video was taken down or made private.
+GONE_TITLES = ("[Private video]", "[Deleted video]", "[Unavailable video]")
 
 # Commands that open each yt-dlp browser name, tried in order (xdg-open as a last resort).
 BROWSER_COMMANDS = {
@@ -60,6 +64,7 @@ class Track:
     title: str
     channel: str = ""
     duration: float | None = None
+    available: bool = True  # False: still in the playlist, but gone from YouTube
 
 
 @dataclass
@@ -75,6 +80,7 @@ class YouTube:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
         self._cookies = None
         self._cookie_lock = threading.Lock()
+        self._cache_lock = threading.Lock()
         self._local = threading.local()
         self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="ytdl")
         self._streams: dict[str, Future[Stream]] = {}
@@ -123,6 +129,9 @@ class YouTube:
             opts = {"quiet": True, "no_warnings": True, "noprogress": True, "logger": _SilentLogger()}
             if flat:
                 opts["extract_flat"] = "in_playlist"
+                # Fail on a half-received playlist instead of returning part of it: the
+                # rest would look like tracks the user removed.
+                opts["extractor_args"] = {"youtube": {"raise_incomplete_data": ["1"]}}
             else:
                 opts["format"] = "bestaudio/best"
             ydl = yt_dlp.YoutubeDL(opts)
@@ -159,26 +168,55 @@ class YouTube:
         _write_json(CACHE_DIR / "playlists.json", [asdict(p) for p in result])
         return result
 
+    def known_tracks(self, playlist: Playlist) -> list[Track] | None:
+        """The cached track list, or None if there is none (or it can't be read)."""
+        data = _read_json(CACHE_DIR / f"pl_{playlist.id}.json", None)
+        try:
+            return None if data is None else [Track(**t) for t in data]
+        except TypeError:
+            return None
+
     def cached_tracks(self, playlist: Playlist) -> list[Track]:
-        return [Track(**t) for t in _read_json(CACHE_DIR / f"pl_{playlist.id}.json", [])]
+        return self.known_tracks(playlist) or []
 
     def fetch_tracks(self, playlist: Playlist) -> list[Track]:
+        """Fetch a playlist's tracks. Ones gone from YouTube are included with
+        available=False, so a downloaded copy isn't mistaken for a removed track."""
         info = self._ydl(flat=True).extract_info(playlist.url, download=False)
-        result = []
-        for e in info.get("entries") or []:
-            if not e or not e.get("id"):
-                continue
-            title = e.get("title") or e["id"]
-            if title in ("[Private video]", "[Deleted video]"):
-                continue
-            result.append(Track(
-                id=e["id"],
-                title=title,
-                channel=e.get("channel") or e.get("uploader") or "",
-                duration=e.get("duration"),
-            ))
-        _write_json(CACHE_DIR / f"pl_{playlist.id}.json", [asdict(t) for t in result])
+        with self._cache_lock:
+            cached = self.known_tracks(playlist) or []
+            known = {t.id: t for t in cached}
+            result = []
+            for e in info.get("entries") or []:
+                if not e or not e.get("id"):
+                    continue
+                title = e.get("title") or e["id"]
+                if title in GONE_TITLES:
+                    old = known.get(e["id"]) or Track(e["id"], title)
+                    result.append(Track(old.id, old.title, old.channel, old.duration, available=False))
+                    continue
+                result.append(Track(
+                    id=e["id"],
+                    title=title,
+                    channel=e.get("channel") or e.get("uploader") or "",
+                    duration=e.get("duration"),
+                ))
+            # Suddenly empty is more likely a hiccup than a playlist cleared on purpose:
+            # keep the list we know.
+            if result or not cached:
+                _write_json(CACHE_DIR / f"pl_{playlist.id}.json", [_track_dict(t) for t in result])
         return result
+
+    def exists(self, track_id: str) -> bool:
+        """True only if YouTube confirms the video is still there. False can also mean
+        private, not embeddable, or no connection."""
+        url = "https://www.youtube.com/oembed?" + urllib.parse.urlencode(
+            {"format": "json", "url": f"https://www.youtube.com/watch?v={track_id}"})
+        try:
+            with urllib.request.urlopen(url, timeout=5) as r:
+                return r.status == 200
+        except (OSError, ValueError):
+            return False
 
     # -- streams ---------------------------------------------------------
 
@@ -188,11 +226,21 @@ class YouTube:
         if fut is not None:
             if not fut.done():
                 return fut
-            if fut.exception() is None and fut.result().expires > time.time() + 60:
+            if not fut.cancelled() and fut.exception() is None and fut.result().expires > time.time() + 60:
                 return fut
         fut = self._pool.submit(self._resolve, track_id)
         self._streams[track_id] = fut
         return fut
+
+    def forget_stream(self, track_id: str) -> None:
+        """Drop a stream that turned out not to play, so the next try resolves it again."""
+        self._streams.pop(track_id, None)
+
+    def cancel_queued(self, keep: str) -> None:
+        """Drop resolutions that haven't started yet (tracks skipped past), except keep."""
+        for track_id, fut in list(self._streams.items()):
+            if track_id != keep and fut.cancel():
+                del self._streams[track_id]
 
     def _resolve(self, track_id: str) -> Stream:
         info = self._ydl(flat=False).extract_info(f"https://www.youtube.com/watch?v={track_id}", download=False)
@@ -236,7 +284,7 @@ class YouTube:
         return Path(info["requested_downloads"][0]["filepath"])
 
     def has_cached_tracks(self, playlist: Playlist) -> bool:
-        return (CACHE_DIR / f"pl_{playlist.id}.json").exists()
+        return self.known_tracks(playlist) is not None
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -260,9 +308,22 @@ def _read_json(path: Path, default):
 
 
 def _write_json(path: Path, data) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    tmp.replace(path)
+    # A temporary file of its own per write: threads may write the same path at once.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.stem, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data))
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _track_dict(track: Track) -> dict:
+    d = asdict(track)
+    if track.available:
+        del d["available"]
+    return d
 
 
 class _SilentLogger:

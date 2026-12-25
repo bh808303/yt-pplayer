@@ -79,9 +79,12 @@ or the open one in the track list. yt-pplayer asks first, showing the estimated
 size and the free space; it won't start if that would leave less than 1 GB free.
 Tracks then download in the background, one at a time, while yt-pplayer runs:
 `↓` marks what's still to come, `●` what's on disk, `✗` a track that failed
-(retried when you next start yt-pplayer). Downloaded tracks play from disk, so
+(`ctrl+r` retries). Downloads pause when the disk is full or disconnected, or when
+YouTube objects, and resume by themselves. Downloaded tracks play from disk, so
 they start instantly and work without internet. An offline playlist stays in
 sync: tracks you add on YouTube are downloaded, tracks you remove are deleted.
+A track is only deleted if YouTube confirms the video still exists: if it was taken
+down or made private, your copy stays, and stays playable.
 
 Press `o` again to stop keeping it offline; yt-pplayer asks whether to delete
 the downloaded tracks or keep them (kept tracks are no longer synced; press `o`
@@ -93,16 +96,17 @@ playlist on YouTube. Tracks are named `Artist - Title [video id].webm` (or
 `.m4a`/`.mp3`, see `YT_PPLAYER_OFFLINE_FORMAT`) and tagged with title and
 artist, so other players show them properly. A hidden `.yt-pplayer.json` in each
 folder lists the finished tracks and their SponsorBlock skips. A track that's in
-two offline playlists is hard-linked, so it takes disk space only once.
-yt-pplayer only ever deletes files named like its own (ending in `[video id]`),
-so other files in those folders are safe. Which playlists are kept offline is
-stored in `~/.local/state/yt-pplayer/offline.json`.
+two offline playlists is hard-linked, so it takes disk space only once (on FAT and
+exFAT disks it's copied). yt-pplayer only deletes files it downloaded itself, so other
+files in those folders are safe. Only one yt-pplayer can run at a time. Which playlists are kept offline is
+stored in `~/.local/state/yt-pplayer/offline.json`; if that file is lost, the downloaded
+tracks stay, and pressing `o` on the playlist picks them up again.
 
 ## Omarchy: Super+M to show/hide
 
 `yt-pplayer-toggle` (installed by the package, or `omarchy/yt-pplayer-toggle`
 in this repo) starts the player on a hidden special workspace, and on later
-presses shows or hides it — the music keeps playing while it's hidden.
+presses shows or hides it (this needs `jq`) — the music keeps playing while it's hidden.
 Closing the window (Super+W) or pressing `q` stops it.
 
 `~/.config/hypr/bindings.lua`:
@@ -119,6 +123,10 @@ o.window("org.omarchy.yt-pplayer", { center = true })
 o.window("org.omarchy.yt-pplayer", { size = { 1100, 700 } })
 o.window("org.omarchy.yt-pplayer", { workspace = "special:music" })
 ```
+
+## Tests
+
+    python3 -m unittest            # needs mpv, jq and flock; no network, no sound
 
 ## Releasing
 
