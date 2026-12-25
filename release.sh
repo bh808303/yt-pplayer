@@ -54,7 +54,9 @@ publish_aur() {
     echo "AUR already has $ver"
   else
     git -C "$tmp" add PKGBUILD .SRCINFO
-    git -C "$tmp" commit -q -m "Update to $ver"
+    # The same author as here: the clone doesn't have this repository's own git settings.
+    git -C "$tmp" -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" \
+      commit -q -m "Update to $ver"
     git -C "$tmp" push -q origin HEAD:master
     echo "https://aur.archlinux.org/packages/$PKG"
   fi
